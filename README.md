@@ -2,9 +2,12 @@
 
 Try the [StreamyKe Developer API](https://developers.streamyke.com/docs/) in
 your browser with your own key. You can search the catalogue, open a movie or
-a show's season and episode, play the video the API returns, and (with a
-production key) download a title's video file and subtitles. After every call
-the tester shows the raw JSON, the HTTP status and your remaining requests.
+a show's season and episode, play the video the API returns, and download a
+title's video file and subtitles. After every call the tester shows the raw
+JSON, the HTTP status and your remaining requests.
+
+It talks to the **real, live API**, not a demo: every response is exactly what
+your own code would get with the same key, and every call counts the same way.
 
 It is one Python file with nothing to install.
 
@@ -53,8 +56,9 @@ Your browser opens **http://127.0.0.1:8787**. Then:
    season, then an episode.
 4. If a title has more than one video source, switch between them with the
    source buttons.
-5. With a production key, use **Download the file** under the player to get
-   the title's download links (see below).
+5. Use **Download the file** under the player to get the title's download
+   links, then **Download everything** to save the video and its subtitles
+   (see below).
 6. Watch **Last response** for the JSON, the status and timing of each call,
    and the requests you have left.
 
@@ -69,8 +73,8 @@ Press **Ctrl+C** in the terminal to stop the tester.
 
 ## Download a title's file (Beta)
 
-With a **production** key (`sk_live_...`) you can download a title's actual
-video file and its subtitles, saved under the title's name:
+You can download a title's actual video file and its subtitles, saved under
+the title's name:
 
 ```text
 Inception (2010).mp4
@@ -82,14 +86,17 @@ Subtitles named like that load automatically in VLC, Plex, Kodi and most
 players when they sit next to the video.
 
 In the tester, open a movie or an episode and click **Get download links (1
-request)** under the player, then click a link to save it.
+request)** under the player. Then click **Download everything** to save the
+video and all its subtitles at once, or click a single link. If the browser
+asks whether the page may download several files, allow it.
 
 - **Only titles stored as one file can be downloaded.** Titles streamed as
   HLS come in many small parts; the tester says so, and the API answers `409`
   `not_downloadable`. Every movie and episode detail has `downloadable`
   (`true`/`false`) and `download_url`, so check before you call.
-- **Production keys only.** A sandbox key can see whether a title is
-  downloadable but cannot download it (`403` `production_key_required`).
+- **Try it free with a sandbox key.** A sandbox key (`test_...`) downloads the
+  sandbox sample titles from `/api/sandbox/v1/.../download/`, out of its free
+  daily allowance. A production key downloads any title.
 - The links last six hours. Pausing and resuming work; ask again for fresh
   links after that.
 - This is a **beta**: the response may gain fields, and downloads can be
@@ -136,7 +143,8 @@ The tester calls the same API your own code would, so the same rules apply:
   costs one request: one for the master, and one per quality or subtitle
   track the player opens. The video segments themselves are free.
 - Opening a movie or an episode starts its first video source right away.
-- **Get download links** is one request. Saving the files themselves is free.
+- **Get download links** is one request (from the sandbox allowance with a
+  sandbox key). Saving the files themselves is free.
 - Sandbox requests come out of your free daily sandbox allowance and never
   touch a paid plan.
 
@@ -170,7 +178,8 @@ API from your server.
 | `404` on a sandbox title | The sandbox only serves the sample titles listed in the [docs](https://developers.streamyke.com/docs/#sandbox-catalogue). |
 | HLS won't play in Chrome, Edge or Firefox | Those browsers play HLS through hls.js, which the page loads from a CDN. An ad blocker or an offline machine stops it. Try a `progressive` source, or Safari. |
 | "Playback failed … link has expired" | Video links expire. Open the title again to get fresh ones. |
-| No **Get download links** button | You are using a sandbox key, or the title streams as HLS and has no single file. The panel says which. |
+| No **Get download links** button | The title streams as HLS and has no single file. The panel says so. |
+| **Download everything** saved only the video | Your browser blocked the extra downloads. Allow this page to download multiple files (an icon in the address bar), then click it again. |
 | A download link stopped working | Download links last six hours. Click **Get download links** again. |
 | "The tester's local server did not answer" | The terminal running the tester was closed. Start it again and reload the page. |
 

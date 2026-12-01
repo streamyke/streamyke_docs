@@ -3,7 +3,7 @@
 
 A page plus a tiny local server for trying the Developer API with your own key:
 search, open a movie or a show's season and episode, play the video the API
-returns, get a title's direct download links (Beta, production keys), and see
+returns, download a title's video file and subtitles (Beta), and see
 the raw JSON and your remaining requests after every call.
 
     python3 api_tester.py                # macOS / Linux, opens http://127.0.0.1:8787
@@ -111,6 +111,7 @@ PAGE = r"""<!doctype html>
   .download { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
   .download ul { list-style:none; margin:8px 0 0; padding:0; display:grid; gap:6px; }
   .download li a { display:inline-block; overflow-wrap:anywhere; }
+  #dl-all { margin-top:10px; }
   .beta { display:inline-block; margin-left:6px; padding:0 7px; border:1px solid var(--brand); border-radius:999px; color:var(--brand); font-size:11px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; vertical-align:middle; }
   video { display:block; width:100%; aspect-ratio:16/9; max-height:70vh; background:#000; border-radius:10px; margin-top:10px; }
   pre { background:#05070b; border:1px solid var(--line); border-radius:10px; padding:10px; overflow:auto; max-height:60vh; font-size:12px; margin:10px 0 0; tab-size:2; }
@@ -147,6 +148,7 @@ PAGE = r"""<!doctype html>
       <span id="grace-wrap" hidden class="err">Grace requests used: <span id="grace"></span></span>
       <span>The key stays in this page and on this computer.</span>
     </p>
+    <p class="muted meta">This calls the real, live API (<span>__API_HOST__</span>) with your key: what you see here is exactly what your own code gets, and every call counts like one from your code.</p>
   </section>
 
   <div class="layout">
@@ -170,12 +172,13 @@ PAGE = r"""<!doctype html>
         <div id="seasons" class="row seasons"></div>
         <div id="episodes" class="episodes"></div>
         <div id="sources" class="row sources"></div>
-        <video id="player" controls playsinline preload="metadata"></video>
+        <video id="player" controls controlslist="nodownload" playsinline preload="metadata" oncontextmenu="return false"></video>
         <p id="playnote" class="muted status" role="status"></p>
         <div id="download" class="download" hidden>
           <div class="row"><strong>Download the file</strong><span class="beta">Beta</span><span class="spacer"></span><button id="dl-go" type="button" class="ghost req">Get download links (1 request)</button></div>
           <p id="dl-note" class="muted status"></p>
           <ul id="dl-links"></ul>
+          <button id="dl-all" type="button" hidden>Download everything</button>
         </div>
       </section>
 
@@ -443,11 +446,15 @@ function offer(item) {
   play(sources[0], item.subtitles || [], box.firstChild);
 }
 
-// ---- direct download (Beta, production keys) ------------------------------
+// ---- direct download (Beta) -----------------------------------------------
+// Sandbox keys download the sandbox titles, production keys any title: the
+// detail's download_url already points at the right route for the key.
 let downloadItem = null;
+let downloadFiles = [];
 function resetDownload() {
-  downloadItem = null;
+  downloadItem = null; downloadFiles = [];
   $("download").hidden = true; $("dl-links").replaceChildren(); $("dl-note").textContent = "";
+  $("dl-all").hidden = true;
 }
 function sizeLabel(bytes) {
   if (!bytes) return "";
@@ -462,15 +469,12 @@ function offerDownload(item) {
   downloadItem = item;
   $("download").hidden = false;
   const sandbox = (base() || "").includes("sandbox");
-  $("dl-go").hidden = sandbox || !item.downloadable;
-  if (sandbox) {
-    $("dl-note").textContent = item.downloadable
-      ? "This title can be downloaded as one file, with a production (sk_live_) key. Sandbox keys stream only."
-      : "This title streams as HLS only, so it has no single file to download.";
-  } else if (!item.downloadable) {
+  $("dl-go").hidden = !item.downloadable;
+  if (!item.downloadable) {
     $("dl-note").textContent = "This title streams as HLS only, so it has no single file to download. Stream it above.";
   } else {
-    $("dl-note").textContent = "Saves the video file under the title's name, and its subtitles named to match.";
+    $("dl-note").textContent = "Saves the video file under the title's name, and its subtitles named to match." +
+      (sandbox ? " On the sandbox this comes out of your free daily allowance." : "");
   }
 }
 function dlLink(href, text, size) {
@@ -487,14 +491,37 @@ $("dl-go").addEventListener("click", async () => {
   const d = await api(item.download_url);
   if (!d || item !== downloadItem) return;  // failed, or another title was opened meanwhile
   const list = $("dl-links"); list.replaceChildren();
+  downloadFiles = [d.file.url];
   list.append(dlLink(d.file.url, "Video: " + d.file.filename, sizeLabel(d.file.size)));
   for (const sub of d.subtitles || []) {
     // Through this server, which saves it under its name wherever it is hosted.
-    list.append(dlLink("/vtt?u=" + enc(sub.url) + "&name=" + enc(sub.filename), "Subtitles (" + (sub.label || sub.language) + "): " + sub.filename, ""));
+    const href = "/vtt?u=" + enc(sub.url) + "&name=" + enc(sub.filename);
+    downloadFiles.push(href);
+    list.append(dlLink(href, "Subtitles (" + (sub.label || sub.language) + "): " + sub.filename, ""));
   }
+  const subs = downloadFiles.length - 1;
+  const all = $("dl-all");
+  all.textContent = subs ? "Download everything (video + " + subs + " subtitle" + (subs === 1 ? "" : "s") + ")" : "Download the video";
+  all.hidden = false;
   const until = new Date(d.expires_at);
-  $("dl-note").textContent = "Click to save. The links work until " + (isNaN(until) ? d.expires_at : until.toLocaleString()) +
-    "; pausing and resuming work. Get new links after that.";
+  $("dl-note").textContent = "Click a file to save it, or download everything at once. The links work until " +
+    (isNaN(until) ? d.expires_at : until.toLocaleString()) + "; pausing and resuming work. Get new links after that.";
+});
+// Saves every file the way your own code would: each link already names its
+// file (Content-Disposition), so the browser keeps the title's name. Spaced
+// out, because browsers drop downloads started all at once. No API request:
+// the links are already paid for.
+$("dl-all").addEventListener("click", () => {
+  downloadFiles.forEach((href, i) => {
+    setTimeout(() => {
+      const a = document.createElement("a");
+      a.href = href; a.rel = "noopener noreferrer"; a.download = "";
+      document.body.append(a); a.click(); a.remove();
+    }, i * 700);
+  });
+  if (downloadFiles.length > 1) {
+    $("dl-note").textContent = "Saving " + downloadFiles.length + " files. If your browser asks whether this page may download several files, allow it.";
+  }
 });
 
 function stop() {
