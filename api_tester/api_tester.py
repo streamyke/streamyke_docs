@@ -3,7 +3,8 @@
 
 A page plus a tiny local server for trying the Developer API with your own key:
 search, open a movie or a show's season and episode, play the video the API
-returns, and see the raw JSON and your remaining requests after every call.
+returns, get a title's direct download links (Beta, production keys), and see
+the raw JSON and your remaining requests after every call.
 
     python3 api_tester.py                # macOS / Linux, opens http://127.0.0.1:8787
     py api_tester.py                     # Windows
@@ -40,7 +41,7 @@ API_HOST = "https://developers.streamyke.com"
 DEFAULT_PORT = 8787
 PORT_ATTEMPTS = 10  # 8787 busy? try 8788, 8789, ...
 TIMEOUT = 30
-USER_AGENT = "streamyke-api-tester/2"
+USER_AGENT = "streamyke-api-tester/3"
 
 # Only the Developer API is forwarded, nothing else on the host.
 API_PREFIXES = ("/api/developers/v1/", "/api/sandbox/v1/")
@@ -107,6 +108,10 @@ PAGE = r"""<!doctype html>
   .episodes { max-height:340px; overflow:auto; margin-top:8px; overscroll-behavior:contain; }
   .ep { display:block; width:100%; text-align:left; margin:4px 0; background:var(--field); border-color:var(--line); font-weight:400; }
   .sources { margin-top:10px; }
+  .download { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
+  .download ul { list-style:none; margin:8px 0 0; padding:0; display:grid; gap:6px; }
+  .download li a { display:inline-block; overflow-wrap:anywhere; }
+  .beta { display:inline-block; margin-left:6px; padding:0 7px; border:1px solid var(--brand); border-radius:999px; color:var(--brand); font-size:11px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; vertical-align:middle; }
   video { display:block; width:100%; aspect-ratio:16/9; max-height:70vh; background:#000; border-radius:10px; margin-top:10px; }
   pre { background:#05070b; border:1px solid var(--line); border-radius:10px; padding:10px; overflow:auto; max-height:60vh; font-size:12px; margin:10px 0 0; tab-size:2; }
   .spacer { flex:1; }
@@ -167,6 +172,11 @@ PAGE = r"""<!doctype html>
         <div id="sources" class="row sources"></div>
         <video id="player" controls playsinline preload="metadata"></video>
         <p id="playnote" class="muted status" role="status"></p>
+        <div id="download" class="download" hidden>
+          <div class="row"><strong>Download the file</strong><span class="beta">Beta</span><span class="spacer"></span><button id="dl-go" type="button" class="ghost req">Get download links (1 request)</button></div>
+          <p id="dl-note" class="muted status"></p>
+          <ul id="dl-links"></ul>
+        </div>
       </section>
 
       <section class="panel" aria-label="Last response">
@@ -339,7 +349,7 @@ function openDetail(title, subtitle) {
   $("detail").hidden = false;
   $("dtitle").textContent = title; $("dsub").textContent = subtitle || "";
   $("seasons").replaceChildren(); $("episodes").replaceChildren(); $("sources").replaceChildren();
-  $("playnote").textContent = "";
+  $("playnote").textContent = ""; resetDownload();
   // On a phone the panel opens below the results: bring it into view.
   const top = $("detail").getBoundingClientRect().top;
   if (top < 0 || top > innerHeight * 0.6) {
@@ -391,7 +401,7 @@ async function openSeason(season, button) {
     url = data.next; pages += 1;
   }
   pressed($("seasons"), button);
-  stop(); $("sources").replaceChildren(); $("playnote").textContent = "";
+  stop(); $("sources").replaceChildren(); $("playnote").textContent = ""; resetDownload();
   const box = $("episodes"); box.replaceChildren();
   if (!episodes.length) { box.textContent = "No episodes in this season yet."; return; }
   const frag = document.createDocumentFragment();
@@ -419,6 +429,7 @@ async function openEpisode(ep, button) {
 function note(text, isError) { const n = $("playnote"); n.textContent = text; n.className = "status " + (isError ? "err" : "muted"); }
 
 function offer(item) {
+  offerDownload(item);
   const box = $("sources"); box.replaceChildren(); stop();
   const sources = item.video_sources || [];
   if (!sources.length) { note("No video_sources in this response.", false); return; }
@@ -431,6 +442,60 @@ function offer(item) {
   });
   play(sources[0], item.subtitles || [], box.firstChild);
 }
+
+// ---- direct download (Beta, production keys) ------------------------------
+let downloadItem = null;
+function resetDownload() {
+  downloadItem = null;
+  $("download").hidden = true; $("dl-links").replaceChildren(); $("dl-note").textContent = "";
+}
+function sizeLabel(bytes) {
+  if (!bytes) return "";
+  const units = ["bytes", "KB", "MB", "GB", "TB"];
+  let n = bytes, i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i += 1; }
+  return (i ? n.toFixed(1) : n) + " " + units[i];
+}
+function offerDownload(item) {
+  resetDownload();
+  if (!("downloadable" in item)) return;  // an API from before downloads existed
+  downloadItem = item;
+  $("download").hidden = false;
+  const sandbox = (base() || "").includes("sandbox");
+  $("dl-go").hidden = sandbox || !item.downloadable;
+  if (sandbox) {
+    $("dl-note").textContent = item.downloadable
+      ? "This title can be downloaded as one file, with a production (sk_live_) key. Sandbox keys stream only."
+      : "This title streams as HLS only, so it has no single file to download.";
+  } else if (!item.downloadable) {
+    $("dl-note").textContent = "This title streams as HLS only, so it has no single file to download. Stream it above.";
+  } else {
+    $("dl-note").textContent = "Saves the video file under the title's name, and its subtitles named to match.";
+  }
+}
+function dlLink(href, text, size) {
+  const li = document.createElement("li");
+  const a = document.createElement("a");
+  a.href = href; a.rel = "noopener noreferrer"; a.textContent = text;
+  li.append(a);
+  if (size) li.append(" ", Object.assign(document.createElement("span"), { className: "muted", textContent: size }));
+  return li;
+}
+$("dl-go").addEventListener("click", async () => {
+  if (state.busy || !downloadItem || !downloadItem.download_url) return;
+  const item = downloadItem;
+  const d = await api(item.download_url);
+  if (!d || item !== downloadItem) return;  // failed, or another title was opened meanwhile
+  const list = $("dl-links"); list.replaceChildren();
+  list.append(dlLink(d.file.url, "Video: " + d.file.filename, sizeLabel(d.file.size)));
+  for (const sub of d.subtitles || []) {
+    // Through this server, which saves it under its name wherever it is hosted.
+    list.append(dlLink("/vtt?u=" + enc(sub.url) + "&name=" + enc(sub.filename), "Subtitles (" + (sub.label || sub.language) + "): " + sub.filename, ""));
+  }
+  const until = new Date(d.expires_at);
+  $("dl-note").textContent = "Click to save. The links work until " + (isNaN(until) ? d.expires_at : until.toLocaleString()) +
+    "; pausing and resuming work. Get new links after that.";
+});
 
 function stop() {
   playGen += 1;
@@ -561,6 +626,17 @@ def _unreachable(error):
     return "Could not reach the API: %s" % (reason or error.__class__.__name__)
 
 
+def _attachment(name):
+    """Content-Disposition saving as ``name``; accents kept for modern browsers."""
+    import unicodedata
+
+    name = "".join(ch for ch in name if ch >= " " and ch not in '\\/"')[:200] or "subtitles.vtt"
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode() or "subtitles.vtt"
+    return "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (
+        plain, urllib.parse.quote(name, safe="")
+    )
+
+
 def _subtitle_host_allowed(host):
     return any(host == allowed or host.endswith("." + allowed) for allowed in SUBTITLE_HOSTS)
 
@@ -648,7 +724,11 @@ class Handler(BaseHTTPRequestHandler):
         if body is None or len(body) > MAX_SUBTITLE_BYTES:
             # An empty but valid file: the video still plays, without this track.
             return self._send(502, b"WEBVTT\n\n", "text/vtt; charset=utf-8")
-        self._send(200, body, "text/vtt; charset=utf-8")
+        extra = None
+        name = (query.get("name") or [""])[0]
+        if name:  # a subtitle download: save it under the name the API gave
+            extra = {"Content-Disposition": _attachment(name)}
+        self._send(200, body, "text/vtt; charset=utf-8", extra)
 
 
 class TesterServer(ThreadingHTTPServer):
